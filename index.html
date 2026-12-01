@@ -95,7 +95,7 @@ footer{text-align:center;color:var(--gris2);font-size:12px;padding:18px}
 <script src="preguntas.js?v=20261120-3"></script>
 <script type="module">
 /* Versión publicada: si el celular tiene guardada una versión vieja, se recarga sola. */
-const APP_V = "2026-11-30h";
+const APP_V = "2026-11-30i";
 (async () => {
   try {
     if (sessionStorage.getItem("sle-v") === APP_V) return;
@@ -211,7 +211,7 @@ async function cargarBase() {
   CFG = await DB.get("config", "app");
   if (CFG && !CFG.v2) { const up = { inicio: "2026-12-01T00:00", fin: "2027-01-09T12:00", pruebas: false, v2: true }; await DB.update("config", "app", up); CFG = { ...CFG, ...up }; }
   CENTROS = Object.fromEntries((await DB.all("centros")).map(c => [c.id, c]));
-  try { EXCL = new Set((await DB.all("excluidos")).map(x => x.id)); } catch { EXCL = new Set(); }
+  try { const ex = await DB.all("excluidos"); EXCL = new Set(ex.map(x => x.id)); ELIM = new Set(ex.filter(x => String(x.motivo || "").startsWith("Eliminado")).map(x => x.id)); } catch { EXCL = new Set(); ELIM = new Set(); }
 }
 const ahora = () => Date.now();
 const enCampana = () => CFG && (CFG.pruebas || (ahora() >= Date.parse(CFG.inicio) && ahora() <= Date.parse(CFG.fin)));
@@ -274,7 +274,12 @@ function auditar(ps, ints, fotos) {
   return R;
 }
 const ordenRank = (a, b) => (b.estrellas || 0) - (a.estrellas || 0) || (a.segundos || 0) - (b.segundos || 0) || (a.ultimo || 0) - (b.ultimo || 0);
-let EXCL = new Set();
+let EXCL = new Set(), ELIM = new Set();
+const RETIRADO = "Tu registro fue retirado de la campaña. Si crees que es un error, habla con el HSEQ de tu centro.";
+async function excluirPart(id, motivo) { if (EXCL.has(id)) await DB.del("excluidos", id); await DB.set("excluidos", id, { ts: ahora(), motivo }); await cargarBase(); }
+async function eliminarPart(id) { await excluirPart(id, "Eliminado por administración"); }
+async function restaurarPart(id) { await DB.del("excluidos", id); await cargarBase(); }
+function confirmar2(b, texto, accion) { b.onclick = async () => { if (!b.dataset.arm) { b.dataset.arm = "1"; b.textContent = texto; return; } b.disabled = true; await accion(); }; }
 const valido = (p) => p && CENTROS[p.centroId] && !CENTROS[p.centroId].prueba && !EXCL.has(p.id);
 /* En administración se puede incluir el centro de prueba para revisar resultados mientras hay pruebas (nunca cuenta para ganadores). */
 let VER_PRUEBA = null;
@@ -286,7 +291,7 @@ function activarChk(tab) { const c = $("#vp"); if (c) c.onchange = () => { VER_P
 /* ================== PARTICIPANTE ================== */
 async function inicio() {
   if (!CFG) return primerUso();
-  if (S.pid) { const p = await DB.get("participantes", S.pid); if (p) return panel(p); S.pid = null; LS.del("sle-pid"); }
+  if (S.pid) { const p = await DB.get("participantes", S.pid); if (p && !EXCL.has(S.pid)) return panel(p); S.pid = null; LS.del("sle-pid"); }
   view(`
   <section class="card hero">${tito("inicio", "Tito señala hacia la estrella")}
     <h1>¡Siga la estrella!</h1>
@@ -307,6 +312,7 @@ async function inicio() {
     if (c.length < 6 || c.length > 11) return msg($("#m"), "Escribe tu número de cédula completo, solo números.");
     const pid = await sha(c, "anava-ced:");
     const p = await DB.get("participantes", pid);
+    if (p && EXCL.has(pid)) return msg($("#m"), RETIRADO);
     if (p) { S.pid = pid; LS.set("sle-pid", pid); return panel(p); }
     if (CFG.lista && !(await DB.get("habilitados", pid))) return msg($("#m"), "Tu cédula no aparece en el listado de personal directo de ANAVA. Revisa el número y, si eres trabajador directo, habla con el HSEQ de tu centro.");
     registro(pid, c.slice(-4));
@@ -660,14 +666,14 @@ function encabezado(titulo, sub, tabs, tab) {
 
 async function hseq(tab = "fotos") {
   const c = CENTROS[S.centroId];
-  const fotos = await DB.where("fotos", "centroId", c.id);
+  const fotos = (await DB.where("fotos", "centroId", c.id)).filter(f => !EXCL.has(f.pid));
   const pend = fotos.filter(f => f.estado === "pendiente");
   view(encabezado(c.nombre, "Panel HSEQ del centro", [["fotos", `Por aprobar (${pend.length})`], ["part", "Participantes"], ["hist", "Revisadas"]], tab));
   $("#salir").onclick = () => { S.rol = null; inicio(); };
   app.querySelectorAll(".tabs button").forEach(b => b.onclick = () => hseq(b.dataset.t));
   const pane = $("#pane");
   if (tab === "part") {
-    const ps = (await DB.where("participantes", "centroId", c.id)).sort(ordenRank);
+    const ps = (await DB.where("participantes", "centroId", c.id)).filter(x => !EXCL.has(x.id)).sort(ordenRank);
     pane.innerHTML = `<section class="card"><h2>Participantes (${ps.length})</h2>${ps.length ? `<table><thead><tr><th>#</th><th>Nombre</th><th>Cédula</th><th>Estrellas</th></tr></thead><tbody>${ps.map((x, i) => `<tr><td>${i + 1}</td><td>${esc(x.nombre)}</td><td>…${esc(x.cedula4)}</td><td><b>${x.estrellas}</b></td></tr>`).join("")}</tbody></table>` : `<p class="muted">Aún no hay participantes registrados. Comparte el QR de la app en la charla de 5 minutos.</p>`}</section>`;
     return;
   }
@@ -718,7 +724,9 @@ async function admin(tab = "resumen") {
   if (tab === "opiniones") return admOpiniones(pane);
   if (tab === "envios") return admEnvios(pane);
   if (tab === "ranking") return admRanking(pane);
-  const [ps, fotos, ints] = await Promise.all([DB.all("participantes"), DB.all("fotos"), DB.all("intentos")]);
+  const [ps1, fotos1, ints1] = await Promise.all([DB.all("participantes"), DB.all("fotos"), DB.all("intentos")]);
+  const vis = tab === "auditoria" ? (id) => !ELIM.has(id) : (id) => !EXCL.has(id);
+  const ps = ps1.filter(x => vis(x.id)), fotos = fotos1.filter(x => vis(x.pid)), ints = ints1.filter(x => vis(x.pid));
   if (tab === "auditoria") return admAuditoria(pane, ps, ints, fotos);
   if (tab === "estrellahseq") return admCentroEstrella(pane, ps, ints, fotos);
   if (tab === "ganadores") { const A = auditar(ps, ints, fotos); return admGanadores(pane, ps.map(p => ({ ...p, estrellas: A[p.id]?.val ?? 0, alerta: (A[p.id]?.alertas || []).length }))); }
@@ -833,14 +841,15 @@ function admAuditoriaPersona(pane, p, a, volver) {
   <section class="card"><h2 style="margin-bottom:4px">${esc(p.nombre)}</h2><p class="muted" style="margin-top:0">${esc(CENTROS[p.centroId]?.nombre || "")} · cédula …${esc(p.cedula4)}</p>
   <p>Registradas: <b>${p.estrellas || 0} ⭐</b> · Validadas: <b>${a.val} ⭐</b> (trivias ${a.trivia} + fotos y redes ${a.envios})</p>
   ${a.alertas.length ? `<div class="banner err">${a.alertas.map(esc).join("<br>")}</div>` : `<div class="banner okb">Sin alertas: las respuestas y las estrellas coinciden.</div>`}
-  <div class="row" style="margin-top:10px">${EXCL.has(p.id) ? `<button class="btn sec sm" id="inc">Volver a incluir en el concurso</button>` : `<button class="btn no sm" id="exc">Excluir del concurso</button>`}</div></section>
+  <div class="row" style="margin-top:10px">${EXCL.has(p.id) ? `<button class="btn sec sm" id="inc">Volver a incluir en el concurso</button>` : `<button class="btn no sm" id="exc">Excluir del concurso</button>`}<button class="btn no sm" id="eli">Eliminar participante</button></div></section>
   ${a.ints.sort((x, y) => MISIONES.indexOf(x.m) - MISIONES.indexOf(y.m)).map(d => `<section class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(d.m.titulo)}</h2><span class="tag ${d.flags.length ? "rec" : "val"}">${d.it.estado === "terminado" ? `${d.ok} de ${PREG} · ${d.est} ⭐ validadas` : "En curso"}</span></div>
     <small class="muted">Inicio ${hora(d.it.inicio)}${d.it.fin ? ` · fin ${hora(d.it.fin)}` : ""} · ${d.it.segundos || 0} s en total${d.it.disp ? ` · celular ${esc(String(d.it.disp).slice(0, 6))}` : ""}</small>
     <table style="margin-top:8px"><thead><tr><th>#</th><th>Pregunta</th><th>Respondió</th><th>Correcta</th><th>Seg.</th></tr></thead><tbody>
     ${d.filas.map((f, n) => `<tr><td>${n + 1}</td><td style="font-size:13px">${esc(f.q)}</td><td style="font-size:13px">${f.bien ? "✅" : "❌"} ${esc(String(f.eleg))}</td><td style="font-size:13px">${esc(f.corr)}</td><td>${f.s ?? ""}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No hay respuestas guardadas para esta misión.</td></tr>`}
     </tbody></table>${d.flags.length ? `<p style="color:var(--rojo);font-size:13px;margin:8px 0 0">⚠️ ${d.flags.map(esc).join(" · ")}</p>` : ""}</section>`).join("") || `<section class="card"><p class="muted">No ha jugado misiones.</p></section>`}`;
   $("#volA").onclick = volver;
-  if ($("#exc")) $("#exc").onclick = async () => { await DB.set("excluidos", p.id, { ts: ahora(), motivo: "Auditoría" }); await cargarBase(); admAuditoriaPersona(pane, p, a, volver); };
+  if ($("#exc")) $("#exc").onclick = async () => { await excluirPart(p.id, "Auditoría"); admAuditoriaPersona(pane, p, a, volver); };
+  confirmar2($("#eli"), "¿Seguro? Toca otra vez para eliminar", async () => { await eliminarPart(p.id); admin("personal"); });
   if ($("#inc")) $("#inc").onclick = async () => { await DB.del("excluidos", p.id); await cargarBase(); admAuditoriaPersona(pane, p, a, volver); };
 }
 function admGanadores(pane, ps) {
@@ -985,7 +994,7 @@ async function admPersona(pane, p, ints0) {
   $("#volR").onclick = () => admin("ranking");
 }
 async function admEnvios(pane, f = { estado: "pendiente", act: "", centro: "", n: 30 }, cache) {
-  const todos = cache || (await DB.all("fotos")).sort((a, b) => (b.ts || 0) - (a.ts || 0));
+  const todos = cache || (await DB.all("fotos")).filter(x => !EXCL.has(x.pid)).sort((a, b) => (b.ts || 0) - (a.ts || 0));
   const EST = { pendiente: ["Sin validar", "pend"], aprobada: ["Aprobada", "val"], rechazada: ["Rechazada", "rec"] };
   const cuenta = (e) => todos.filter(x => x.estado === e && (!CENTROS[x.centroId]?.prueba || verPrueba())).length;
   const enVista = (cid) => !CENTROS[cid]?.prueba || verPrueba();
@@ -1073,7 +1082,17 @@ async function admPersonal(pane) {
   <table><thead><tr><th>Nombre</th><th>Centro</th><th>Cédula</th><th>Estrellas</th><th></th></tr></thead><tbody>${fuera.map(x => `<tr><td>${esc(x.nombre)}${EXCL.has(x.id) ? ` <span class="tag rec">Excluido</span>` : ""}</td><td>${esc(CENTROS[x.centroId]?.nombre || "")}</td><td>…${esc(x.cedula4)}</td><td>${x.estrellas || 0}</td>
     <td>${EXCL.has(x.id) ? `<button class="btn sec sm" data-inc="${esc(x.id)}">Volver a incluir</button>` : `<button class="btn no sm" data-exc="${esc(x.id)}">Excluir</button>`}</td></tr>`).join("")}</tbody></table>
   ${fuera.some(x => !EXCL.has(x.id)) ? `<div class="row" style="margin-top:10px"><button class="btn no sm" id="excTodos">Excluir a todos los que no están en el listado</button></div>` : ""}` : ""}
-  </section>`;
+  </section>
+  <section class="card"><h2>Participantes registrados (${ps.filter(x => !ELIM.has(x.id)).length})</h2>
+  <p class="muted" style="font-size:13px"><b>Excluir</b>: deja de concursar, sale del ranking y sus estrellas no cuentan en su centro; puedes volver a incluirlo. <b>Eliminar</b>: además desaparece de todas las listas, del panel HSEQ y de los envíos, y no puede volver a entrar. Puedes restaurarlo abajo si fue un error.</p>
+  <input id="bp" placeholder="Buscar por nombre, centro o últimos 4 de la cédula" style="margin-bottom:8px">
+  <table><thead><tr><th>Nombre</th><th>Centro</th><th>Cédula</th><th>Estrellas</th><th></th></tr></thead><tbody id="tp">${ps.filter(x => !ELIM.has(x.id)).sort((a, b) => a.nombre.localeCompare(b.nombre)).map(x => `<tr data-q="${esc((x.nombre + " " + (CENTROS[x.centroId]?.nombre || "") + " " + x.cedula4).toLowerCase())}"><td>${esc(x.nombre)}${EXCL.has(x.id) ? ` <span class="tag rec">Excluido</span>` : ""}</td><td>${esc(CENTROS[x.centroId]?.nombre || "")}</td><td>…${esc(x.cedula4)}</td><td>${x.estrellas || 0}</td>
+    <td><div class="row" style="flex-wrap:nowrap">${EXCL.has(x.id) ? `<button class="btn sec sm" data-inc="${esc(x.id)}">Volver a incluir</button>` : `<button class="btn no sm" data-exc2="${esc(x.id)}">Excluir</button>`}<button class="btn no sm" data-eli="${esc(x.id)}">Eliminar</button></div></td></tr>`).join("") || `<tr><td colspan="5" class="muted">Aún no hay participantes.</td></tr>`}</tbody></table></section>
+  ${ELIM.size ? `<section class="card"><h2>Eliminados (${ps.filter(x => ELIM.has(x.id)).length})</h2><table><thead><tr><th>Nombre</th><th>Centro</th><th>Cédula</th><th></th></tr></thead><tbody>${ps.filter(x => ELIM.has(x.id)).map(x => `<tr><td>${esc(x.nombre)}</td><td>${esc(CENTROS[x.centroId]?.nombre || "")}</td><td>…${esc(x.cedula4)}</td><td><button class="btn sec sm" data-res="${esc(x.id)}">Restaurar</button></td></tr>`).join("")}</tbody></table></section>` : ""}`;
+  $("#bp").oninput = () => { const q = $("#bp").value.trim().toLowerCase(); pane.querySelectorAll("#tp tr[data-q]").forEach(tr => tr.style.display = !q || tr.dataset.q.includes(q) ? "" : "none"); };
+  pane.querySelectorAll("[data-exc2]").forEach(b => b.onclick = async () => { b.disabled = true; await excluirPart(b.dataset.exc2, "Excluido por administración"); admin("personal"); });
+  pane.querySelectorAll("[data-eli]").forEach(b => confirmar2(b, "¿Seguro? Toca otra vez", async () => { await eliminarPart(b.dataset.eli); admin("personal"); }));
+  pane.querySelectorAll("[data-res]").forEach(b => b.onclick = async () => { b.disabled = true; await restaurarPart(b.dataset.res); admin("personal"); });
   pane.querySelectorAll("[data-exc]").forEach(b => b.onclick = async () => { b.disabled = true; await DB.set("excluidos", b.dataset.exc, { ts: ahora(), motivo: "No está en el listado de personal directo" }); await cargarBase(); admin("personal"); });
   pane.querySelectorAll("[data-inc]").forEach(b => b.onclick = async () => { b.disabled = true; await DB.del("excluidos", b.dataset.inc); await cargarBase(); admin("personal"); });
   if ($("#excTodos")) $("#excTodos").onclick = async () => { $("#excTodos").disabled = true; for (const x of fuera.filter(x => !EXCL.has(x.id))) await DB.set("excluidos", x.id, { ts: ahora(), motivo: "No está en el listado de personal directo" }); await cargarBase(); admin("personal"); };
