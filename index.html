@@ -95,7 +95,7 @@ footer{text-align:center;color:var(--gris2);font-size:12px;padding:18px}
 <script src="preguntas.js?v=20261120-3"></script>
 <script type="module">
 /* Versión publicada: si el celular tiene guardada una versión vieja, se recarga sola. */
-const APP_V = "2026-11-30c";
+const APP_V = "2026-11-30d";
 (async () => {
   try {
     if (sessionStorage.getItem("sle-v") === APP_V) return;
@@ -231,6 +231,47 @@ function comprimir(file, lado = 900, q = 0.6) {
     img.onload = () => { const k = Math.min(1, lado / Math.max(img.width, img.height)); const cv = document.createElement("canvas"); cv.width = img.width * k; cv.height = img.height * k; cv.getContext("2d").drawImage(img, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url); res(cv.toDataURL("image/jpeg", q)); };
     img.onerror = () => res(null); img.src = url;
   });
+}
+function dispositivo() { let d = LS.get("sle-disp"); if (!d) { d = rid(10); LS.set("sle-disp", d); } return d; }
+/* ---------- Auditoría: recalcula las estrellas desde las respuestas guardadas y las aprobaciones del HSEQ ---------- */
+function auditar(ps, ints, fotos) {
+  const R = {}; const porDisp = {};
+  ps.forEach(p => R[p.id] = { val: 0, trivia: 0, envios: 0, alertas: [], ints: [] });
+  for (const it of ints) {
+    const r = R[it.pid]; if (!r) continue;
+    const m = MISIONES.find(x => x.id === it.mision); if (!m) { r.alertas.push("Misión desconocida"); continue; }
+    if (it.disp) (porDisp[it.disp] ||= new Set()).add(it.pid);
+    const det = { it, m, ok: 0, filas: [], est: 0, flags: [] };
+    const resp = it.resp || [];
+    const validasK = new Set(bancoDe(m).map(x => x.k));
+    resp.forEach((x, n) => {
+      const q = (() => { try { return pregDe(x.k); } catch { return null; } })();
+      const bien = q && x.e === q[2];
+      if (!q || !validasK.has(x.k) || x.k !== (it.qs || [])[n]) det.flags.push("Pregunta que no corresponde a la misión");
+      det.ok += bien ? 1 : 0;
+      det.filas.push({ q: q ? q[0] : x.k, eleg: x.e === -1 ? "Sin responder (tiempo)" : q ? q[1][x.e] : x.e, corr: q ? q[1][q[2]] : "", bien, s: x.s });
+    });
+    if (it.estado === "terminado") {
+      const mult = m.doble ? 2 : 1;
+      det.est = Math.min(maxMision(m), (det.ok + (det.ok === PREG ? 1 : 0)) * mult);
+      if (resp.length !== (it.qs || []).length) det.flags.push("Faltan respuestas guardadas");
+      if ((it.correctas ?? 0) !== det.ok) det.flags.push(`Aciertos registrados (${it.correctas}) no coinciden con las respuestas (${det.ok})`);
+      if ((it.estrellas ?? 0) !== det.est) det.flags.push(`Estrellas registradas (${it.estrellas}) distintas a las calculadas (${det.est})`);
+      const prom = resp.length ? resp.reduce((a, x) => a + (x.s || 0), 0) / resp.length : 0;
+      if (resp.length && det.ok >= 4 && prom < 3) det.flags.push(`Respuestas muy rápidas (${prom.toFixed(1)} s por pregunta)`);
+      if (it.fin && it.inicio && (it.fin - it.inicio) / 1000 < PREG * 2) det.flags.push("Misión terminada en tiempo imposible");
+      r.trivia += det.est;
+    }
+    r.ints.push(det); det.flags.forEach(f => r.alertas.push(`${m.titulo}: ${f}`));
+  }
+  for (const f of fotos) {
+    const r = R[f.pid]; if (!r || f.estado !== "aprobada") continue;
+    const a = FOTOS.find(x => x.id === f.actividad); if (!a) continue;
+    r.envios += Math.min(maxAct(a), f.estrellas || a.estrellas);
+  }
+  for (const [d, set] of Object.entries(porDisp)) if (set.size > 1) set.forEach(pid => R[pid]?.alertas.push(`Mismo celular usado por ${set.size} cédulas distintas`));
+  ps.forEach(p => { const r = R[p.id]; r.val = r.trivia + r.envios; r.dif = (p.estrellas || 0) - r.val; if (r.dif > 0) r.alertas.unshift(`Tiene ${r.dif} estrellas sin respaldo (registradas ${p.estrellas}, validadas ${r.val})`); });
+  return R;
 }
 const ordenRank = (a, b) => (b.estrellas || 0) - (a.estrellas || 0) || (a.segundos || 0) - (b.segundos || 0) || (a.ultimo || 0) - (b.ultimo || 0);
 let EXCL = new Set();
@@ -409,7 +450,7 @@ async function trivia(p, m) {
       $("#go").disabled = true;
       const qs = mezclar(bancoDe(m)).slice(0, PREG).map(x => x.k);
       const ords = qs.map(() => mezclar([0, 1, 2, 3]));
-      it = { pid: p.id, centroId: p.centroId, mision: m.id, qs, ords: ords.map(o => o.join("")), idx: 0, correctas: 0, segundos: 0, estado: "en curso", inicio: ahora() };
+      it = { pid: p.id, centroId: p.centroId, mision: m.id, qs, ords: ords.map(o => o.join("")), idx: 0, correctas: 0, segundos: 0, resp: [], disp: dispositivo(), estado: "en curso", inicio: ahora() };
       await DB.set("intentos", iid, it); pregunta(p, m, iid, it);
     };
     return;
@@ -433,8 +474,9 @@ function pregunta(p, m, iid, it) {
     if (listo) return; listo = true; clearInterval(tick);
     const bien = i === ok, seg = Math.min(SEG, Math.round((ahora() - t0) / 1000));
     app.querySelectorAll(".opc").forEach(b => { b.disabled = true; if (+b.dataset.i === ok) b.classList.add("bien"); else if (+b.dataset.i === i) b.classList.add("mal"); });
+    it.resp = [...(it.resp || []), { k: it.qs[it.idx], e: i, s: i === -1 ? SEG : seg }];
     it.idx++; it.correctas += bien ? 1 : 0; it.segundos += i === -1 ? SEG : seg;
-    await DB.update("intentos", iid, { idx: it.idx, correctas: it.correctas, segundos: it.segundos });
+    await DB.update("intentos", iid, { idx: it.idx, correctas: it.correctas, segundos: it.segundos, resp: it.resp });
     $("#fb").innerHTML = `<div class="banner ${bien ? "okb" : "err"}" style="margin-top:12px">${i === -1 ? "Se acabó el tiempo. " : bien ? "¡Correcto! " : "No es correcta. "}${esc(exp)}</div><button class="btn pri full" id="sig">${it.idx >= it.qs.length ? "Ver resultado" : "Siguiente pregunta"}</button>`;
     $("#sig").onclick = () => pregunta(p, m, iid, it);
   }
@@ -666,7 +708,7 @@ async function hseq(tab = "fotos") {
 }
 
 async function admin(tab = "resumen") {
-  view(encabezado("Administración nacional", "¡Siga la estrella! · todos los centros", [["resumen", "Resumen"], ["ranking", "Ranking"], ["ganadores", "Ganadores"], ["centros", "Centros"], ["envios", "Fotos y compromisos"], ["personal", "Personal directo"], ["opiniones", "Opiniones"], ["config", "Fechas y pruebas"]], tab));
+  view(encabezado("Administración nacional", "¡Siga la estrella! · todos los centros", [["resumen", "Resumen"], ["ranking", "Ranking"], ["auditoria", "Auditoría"], ["ganadores", "Ganadores"], ["centros", "Centros"], ["envios", "Fotos y compromisos"], ["personal", "Personal directo"], ["opiniones", "Opiniones"], ["config", "Fechas y pruebas"]], tab));
   $("#salir").onclick = () => { S.rol = null; inicio(); };
   app.querySelectorAll(".tabs button").forEach(b => b.onclick = () => admin(b.dataset.t));
   const pane = $("#pane");
@@ -677,7 +719,8 @@ async function admin(tab = "resumen") {
   if (tab === "envios") return admEnvios(pane);
   if (tab === "ranking") return admRanking(pane);
   const [ps, fotos, ints] = await Promise.all([DB.all("participantes"), DB.all("fotos"), DB.all("intentos")]);
-  if (tab === "ganadores") return admGanadores(pane, ps);
+  if (tab === "auditoria") return admAuditoria(pane, ps, ints, fotos);
+  if (tab === "ganadores") { const A = auditar(ps, ints, fotos); return admGanadores(pane, ps.map(p => ({ ...p, estrellas: A[p.id]?.val ?? 0, alerta: (A[p.id]?.alertas || []).length }))); }
   const filas = Object.values(CENTROS).sort((a, b) => a.nombre.localeCompare(b.nombre)).map(c => {
     const p = ps.filter(x => x.centroId === c.id);
     return { c, part: p.length, est: p.reduce((s, x) => s + (x.estrellas || 0), 0), mis: ints.filter(x => x.centroId === c.id && x.estado === "terminado").length, pend: fotos.filter(x => x.centroId === c.id && x.estado === "pendiente").length };
@@ -704,13 +747,53 @@ function ganadores(ps) {
   const porCentro = Object.values(CENTROS).filter(c => !c.prueba).map(c => ({ c, g: v.find(x => x.centroId === c.id && x.id !== nacional?.id) || null }));
   return { nacional, porCentro };
 }
+function admAuditoria(pane, ps0, ints, fotos, filtro = "alertas") {
+  const A = auditar(ps0, ints, fotos);
+  const ps = ps0.filter(validoAdm).map(p => ({ p, a: A[p.id] })).sort((x, y) => y.a.alertas.length - x.a.alertas.length || (y.a.dif || 0) - (x.a.dif || 0) || (y.p.estrellas || 0) - (x.p.estrellas || 0));
+  const conAl = ps.filter(x => x.a.alertas.length);
+  const lista = filtro === "alertas" ? conAl : ps;
+  pane.innerHTML = `${chkPrueba()}<div class="grid2" style="margin-bottom:12px">
+    <div class="card"><div class="estrellas" style="color:${conAl.length ? "var(--rojo)" : "var(--ok)"}">${conAl.length}</div>participantes con alertas</div>
+    <div class="card"><div class="estrellas" style="color:var(--rojo)">${ps.filter(x => x.a.dif > 0).length}</div>con estrellas sin respaldo</div>
+    <div class="card"><div class="estrellas" style="color:var(--rojo)">${ps.length}</div>participantes revisados</div></div>
+  <section class="card"><h2>Auditoría de respuestas y estrellas</h2>
+  <p class="muted" style="font-size:13px;margin-top:0">La app guarda cada respuesta (pregunta, opción elegida y segundos). Aquí se recalculan las estrellas de cada persona con esas respuestas y con las fotos y retos aprobados por el HSEQ, y se comparan con las que tiene registradas. <b>Los ganadores se calculan con las estrellas validadas.</b></p>
+  <div class="row" style="margin-bottom:8px"><label class="check" style="margin:0"><input type="radio" name="fa" value="alertas" ${filtro === "alertas" ? "checked" : ""}> Solo con alertas</label><label class="check" style="margin:0 0 0 14px"><input type="radio" name="fa" value="todos" ${filtro === "todos" ? "checked" : ""}> Todos</label></div>
+  <table><thead><tr><th>Nombre</th><th>Centro</th><th>Registradas</th><th>Validadas</th><th>Alertas</th><th></th></tr></thead><tbody>
+  ${lista.map(({ p, a }) => `<tr><td>${esc(p.nombre)}${EXCL.has(p.id) ? ` <span class="tag rec">Excluido</span>` : ""}</td><td>${esc(CENTROS[p.centroId]?.nombre || "")}</td><td>${p.estrellas || 0}</td><td><b>${a.val}</b></td>
+    <td style="font-size:12px">${a.alertas.length ? a.alertas.slice(0, 3).map(t => `⚠️ ${esc(t)}`).join("<br>") + (a.alertas.length > 3 ? `<br>+${a.alertas.length - 3} más` : "") : `<span style="color:var(--ok)">✓ Sin alertas</span>`}</td>
+    <td><button class="btn sec sm" data-aud="${esc(p.id)}">Ver respuestas</button></td></tr>`).join("") || `<tr><td colspan="6" class="muted">${filtro === "alertas" ? "Ningún participante tiene alertas." : "Aún no hay participantes."}</td></tr>`}
+  </tbody></table>
+  <div class="row" style="margin-top:12px"><button class="btn oro" id="dla">Descargar auditoría (CSV)</button></div></section>`;
+  activarChk("auditoria");
+  pane.querySelectorAll('input[name="fa"]').forEach(r => r.onchange = () => admAuditoria(pane, ps0, ints, fotos, r.value));
+  pane.querySelectorAll("[data-aud]").forEach(b => b.onclick = () => admAuditoriaPersona(pane, ps0.find(x => x.id === b.dataset.aud), A[b.dataset.aud], () => admAuditoria(pane, ps0, ints, fotos, filtro)));
+  $("#dla").onclick = () => csv("auditoria-siga-la-estrella.csv", ["Nombre", "Centro", "Cédula (últimos 4)", "Estrellas registradas", "Estrellas validadas (trivias)", "Estrellas validadas (fotos y redes)", "Total validado", "Diferencia", "Excluido", "Alertas"],
+    ps.map(({ p, a }) => [p.nombre, CENTROS[p.centroId]?.nombre || "", p.cedula4, p.estrellas || 0, a.trivia, a.envios, a.val, a.dif, EXCL.has(p.id) ? "Sí" : "No", a.alertas.join(" | ")]));
+}
+function admAuditoriaPersona(pane, p, a, volver) {
+  const hora = (t) => t ? new Date(t).toLocaleString("es-CO", { day: "numeric", month: "short", hour: "numeric", minute: "2-digit", second: "2-digit" }) : "";
+  pane.innerHTML = `<div class="row" style="margin-bottom:12px"><button class="btn sec sm" id="volA">← Volver a la auditoría</button></div>
+  <section class="card"><h2 style="margin-bottom:4px">${esc(p.nombre)}</h2><p class="muted" style="margin-top:0">${esc(CENTROS[p.centroId]?.nombre || "")} · cédula …${esc(p.cedula4)}</p>
+  <p>Registradas: <b>${p.estrellas || 0} ⭐</b> · Validadas: <b>${a.val} ⭐</b> (trivias ${a.trivia} + fotos y redes ${a.envios})</p>
+  ${a.alertas.length ? `<div class="banner err">${a.alertas.map(esc).join("<br>")}</div>` : `<div class="banner okb">Sin alertas: las respuestas y las estrellas coinciden.</div>`}
+  <div class="row" style="margin-top:10px">${EXCL.has(p.id) ? `<button class="btn sec sm" id="inc">Volver a incluir en el concurso</button>` : `<button class="btn no sm" id="exc">Excluir del concurso</button>`}</div></section>
+  ${a.ints.sort((x, y) => MISIONES.indexOf(x.m) - MISIONES.indexOf(y.m)).map(d => `<section class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">${esc(d.m.titulo)}</h2><span class="tag ${d.flags.length ? "rec" : "val"}">${d.it.estado === "terminado" ? `${d.ok} de ${PREG} · ${d.est} ⭐ validadas` : "En curso"}</span></div>
+    <small class="muted">Inicio ${hora(d.it.inicio)}${d.it.fin ? ` · fin ${hora(d.it.fin)}` : ""} · ${d.it.segundos || 0} s en total${d.it.disp ? ` · celular ${esc(String(d.it.disp).slice(0, 6))}` : ""}</small>
+    <table style="margin-top:8px"><thead><tr><th>#</th><th>Pregunta</th><th>Respondió</th><th>Correcta</th><th>Seg.</th></tr></thead><tbody>
+    ${d.filas.map((f, n) => `<tr><td>${n + 1}</td><td style="font-size:13px">${esc(f.q)}</td><td style="font-size:13px">${f.bien ? "✅" : "❌"} ${esc(String(f.eleg))}</td><td style="font-size:13px">${esc(f.corr)}</td><td>${f.s ?? ""}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">No hay respuestas guardadas para esta misión.</td></tr>`}
+    </tbody></table>${d.flags.length ? `<p style="color:var(--rojo);font-size:13px;margin:8px 0 0">⚠️ ${d.flags.map(esc).join(" · ")}</p>` : ""}</section>`).join("") || `<section class="card"><p class="muted">No ha jugado misiones.</p></section>`}`;
+  $("#volA").onclick = volver;
+  if ($("#exc")) $("#exc").onclick = async () => { await DB.set("excluidos", p.id, { ts: ahora(), motivo: "Auditoría" }); await cargarBase(); admAuditoriaPersona(pane, p, a, volver); };
+  if ($("#inc")) $("#inc").onclick = async () => { await DB.del("excluidos", p.id); await cargarBase(); admAuditoriaPersona(pane, p, a, volver); };
+}
 function admGanadores(pane, ps) {
   const { nacional, porCentro } = ganadores(ps);
   pane.innerHTML = `<section class="card"><h2>${terminada() ? "Ganadores oficiales" : "Ganadores parciales (a hoy)"}</h2>
-  <p class="muted">Criterio: más estrellas; si hay empate, menos tiempo total en trivias; si sigue el empate, quien completó primero. Si el ganador nacional es también el primero de su centro, el premio del centro pasa al siguiente.</p>
-  <h3>🏆 Ganador nacional</h3>${nacional ? `<p><b>${esc(nacional.nombre)}</b> · ${esc(CENTROS[nacional.centroId]?.nombre)} · cédula …${esc(nacional.cedula4)} · <b>${nacional.estrellas} ⭐</b></p>` : `<p class="muted">Sin participantes con estrellas.</p>`}
+  <p class="muted"><b>Se usan las estrellas validadas en Auditoría</b> (recalculadas desde las respuestas y las aprobaciones del HSEQ) y se excluye a quien esté excluido. Criterio: más estrellas; si hay empate, menos tiempo total en trivias; si sigue el empate, quien completó primero. Si el ganador nacional es también el primero de su centro, el premio del centro pasa al siguiente.</p>
+  <h3>🏆 Ganador nacional</h3>${nacional ? `<p><b>${esc(nacional.nombre)}</b> · ${esc(CENTROS[nacional.centroId]?.nombre)} · cédula …${esc(nacional.cedula4)} · <b>${nacional.estrellas} ⭐</b>${nacional.alerta ? ` <span class="tag rec">⚠️ Revisar en Auditoría</span>` : ""}</p>` : `<p class="muted">Sin participantes con estrellas.</p>`}
   <h3>⭐ Ganador por centro</h3><table><thead><tr><th>Centro</th><th>Ganador</th><th>Cédula</th><th>Estrellas</th></tr></thead><tbody>
-  ${porCentro.map(x => `<tr><td>${esc(x.c.nombre)}</td><td>${x.g ? esc(x.g.nombre) : `<span class="muted">Sin participantes</span>`}</td><td>${x.g ? "…" + esc(x.g.cedula4) : ""}</td><td>${x.g ? `<b>${x.g.estrellas}</b>` : ""}</td></tr>`).join("")}
+  ${porCentro.map(x => `<tr><td>${esc(x.c.nombre)}</td><td>${x.g ? esc(x.g.nombre) : `<span class="muted">Sin participantes</span>`}</td><td>${x.g ? "…" + esc(x.g.cedula4) : ""}</td><td>${x.g ? `<b>${x.g.estrellas}</b>${x.g.alerta ? ` <span class="tag rec">⚠️ Revisar</span>` : ""}` : ""}</td></tr>`).join("")}
   </tbody></table><div class="row" style="margin-top:12px"><button class="btn oro" id="csv">Descargar ganadores (CSV)</button></div></section>`;
   $("#csv").onclick = () => csv("ganadores-siga-la-estrella.csv", ["Premio", "Centro", "Nombre", "Cédula (últimos 4)", "Estrellas"], [nacional ? ["Nacional", CENTROS[nacional.centroId]?.nombre, nacional.nombre, nacional.cedula4, nacional.estrellas] : ["Nacional", "", "", "", ""], ...porCentro.map(x => ["Centro", x.c.nombre, x.g?.nombre || "", x.g?.cedula4 || "", x.g?.estrellas || ""])]);
 }
