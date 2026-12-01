@@ -95,7 +95,7 @@ footer{text-align:center;color:var(--gris2);font-size:12px;padding:18px}
 <script src="preguntas.js?v=20261120-3"></script>
 <script type="module">
 /* Versión publicada: si el celular tiene guardada una versión vieja, se recarga sola. */
-const APP_V = "2026-11-30a";
+const APP_V = "2026-11-30b";
 (async () => {
   try {
     if (sessionStorage.getItem("sle-v") === APP_V) return;
@@ -211,6 +211,7 @@ async function cargarBase() {
   CFG = await DB.get("config", "app");
   if (CFG && !CFG.v2) { const up = { inicio: "2026-12-01T00:00", fin: "2027-01-09T12:00", pruebas: false, v2: true }; await DB.update("config", "app", up); CFG = { ...CFG, ...up }; }
   CENTROS = Object.fromEntries((await DB.all("centros")).map(c => [c.id, c]));
+  try { EXCL = new Set((await DB.all("excluidos")).map(x => x.id)); } catch { EXCL = new Set(); }
 }
 const ahora = () => Date.now();
 const enCampana = () => CFG && (CFG.pruebas || (ahora() >= Date.parse(CFG.inicio) && ahora() <= Date.parse(CFG.fin)));
@@ -231,11 +232,12 @@ function comprimir(file, lado = 900, q = 0.6) {
   });
 }
 const ordenRank = (a, b) => (b.estrellas || 0) - (a.estrellas || 0) || (a.segundos || 0) - (b.segundos || 0) || (a.ultimo || 0) - (b.ultimo || 0);
-const valido = (p) => p && CENTROS[p.centroId] && !CENTROS[p.centroId].prueba;
+let EXCL = new Set();
+const valido = (p) => p && CENTROS[p.centroId] && !CENTROS[p.centroId].prueba && !EXCL.has(p.id);
 /* En administración se puede incluir el centro de prueba para revisar resultados mientras hay pruebas (nunca cuenta para ganadores). */
 let VER_PRUEBA = null;
 const verPrueba = () => VER_PRUEBA ?? !!CFG?.pruebas;
-const validoAdm = (p) => p && CENTROS[p.centroId] && (verPrueba() || !CENTROS[p.centroId].prueba);
+const validoAdm = (p) => p && CENTROS[p.centroId] && (verPrueba() || !CENTROS[p.centroId].prueba) && !EXCL.has(p.id);
 const chkPrueba = () => `<label class="check" style="margin:0 0 10px"><input type="checkbox" id="vp" ${verPrueba() ? "checked" : ""}> Incluir el centro de prueba en estos resultados (no cuenta para ganadores)</label>`;
 function activarChk(tab) { const c = $("#vp"); if (c) c.onchange = () => { VER_PRUEBA = c.checked; admin(tab); }; }
 
@@ -925,9 +927,14 @@ async function admPersonal(pane) {
   <div id="m"></div><div class="row" style="margin-top:12px"><button class="btn pri" id="cargar">Cargar listado</button></div>
   <h3>Quitar una cédula</h3>
   <div class="row"><input id="qc" inputmode="numeric" placeholder="Número de cédula" style="max-width:220px"><button class="btn no sm" id="quitar">Quitar</button></div><div id="mq"></div>
-  ${fuera.length ? `<h3>Registrados que no están en el listado (${fuera.length})</h3><p class="muted" style="font-size:13px">Se registraron antes de cargar el listado o con una cédula que ya se quitó. Revisa si son personal directo.</p>
-  <table><thead><tr><th>Nombre</th><th>Centro</th><th>Cédula</th></tr></thead><tbody>${fuera.map(x => `<tr><td>${esc(x.nombre)}</td><td>${esc(CENTROS[x.centroId]?.nombre || "")}</td><td>…${esc(x.cedula4)}</td></tr>`).join("")}</tbody></table>` : ""}
+  ${hab.length && fuera.length ? `<h3>Registrados que no están en el listado (${fuera.length})</h3><p class="muted" style="font-size:13px">Se registraron antes de cargar el listado o con una cédula que ya se quitó. Si no son personal directo, exclúyelos: dejan de aparecer en el ranking y no pueden ganar. Puedes volver a incluirlos.</p>
+  <table><thead><tr><th>Nombre</th><th>Centro</th><th>Cédula</th><th>Estrellas</th><th></th></tr></thead><tbody>${fuera.map(x => `<tr><td>${esc(x.nombre)}${EXCL.has(x.id) ? ` <span class="tag rec">Excluido</span>` : ""}</td><td>${esc(CENTROS[x.centroId]?.nombre || "")}</td><td>…${esc(x.cedula4)}</td><td>${x.estrellas || 0}</td>
+    <td>${EXCL.has(x.id) ? `<button class="btn sec sm" data-inc="${esc(x.id)}">Volver a incluir</button>` : `<button class="btn no sm" data-exc="${esc(x.id)}">Excluir</button>`}</td></tr>`).join("")}</tbody></table>
+  ${fuera.some(x => !EXCL.has(x.id)) ? `<div class="row" style="margin-top:10px"><button class="btn no sm" id="excTodos">Excluir a todos los que no están en el listado</button></div>` : ""}` : ""}
   </section>`;
+  pane.querySelectorAll("[data-exc]").forEach(b => b.onclick = async () => { b.disabled = true; await DB.set("excluidos", b.dataset.exc, { ts: ahora(), motivo: "No está en el listado de personal directo" }); await cargarBase(); admin("personal"); });
+  pane.querySelectorAll("[data-inc]").forEach(b => b.onclick = async () => { b.disabled = true; await DB.del("excluidos", b.dataset.inc); await cargarBase(); admin("personal"); });
+  if ($("#excTodos")) $("#excTodos").onclick = async () => { $("#excTodos").disabled = true; for (const x of fuera.filter(x => !EXCL.has(x.id))) await DB.set("excluidos", x.id, { ts: ahora(), motivo: "No está en el listado de personal directo" }); await cargarBase(); admin("personal"); };
   $("#act").onchange = async (e) => { await DB.update("config", "app", { lista: e.target.checked }); await cargarBase(); admin("personal"); };
   $("#fi").onchange = async (e) => { const f = e.target.files[0]; if (f) $("#tx").value = await f.text(); };
   $("#cargar").onclick = async () => {
