@@ -95,7 +95,7 @@ footer{text-align:center;color:var(--gris2);font-size:12px;padding:18px}
 <script src="preguntas.js?v=20261120-3"></script>
 <script type="module">
 /* Versión publicada: si el celular tiene guardada una versión vieja, se recarga sola. */
-const APP_V = "2026-11-30b";
+const APP_V = "2026-11-30c";
 (async () => {
   try {
     if (sessionStorage.getItem("sle-v") === APP_V) return;
@@ -116,14 +116,14 @@ const firebaseConfig = {
 };
 /* Misiones de trivia: 5 preguntas, 1 estrella por acierto + 1 si acierta las 5 (la final vale doble). */
 const MISIONES = [
-  { id: "m1", fase: "Velitas", ico: "🕯️", titulo: "Enciende la prevención", tema: "Pólvora, velas y quemaduras", abre: "2026-12-01T00:00" },
-  { id: "m2", fase: "Velitas", ico: "⚡", titulo: "Ronda de chispas", tema: "Luces navideñas, enchufes y extintores", abre: "2026-12-03T00:00" },
-  { id: "m3", fase: "Navidad", ico: "⏱️", titulo: "Pausa de 10 segundos", tema: "Las 3 preguntas antes de empezar y el cansancio", abre: "2026-12-10T00:00" },
-  { id: "m4", fase: "Navidad", ico: "🎁", titulo: "Cuidarnos es el regalo", tema: "Montacargas, cargas, trago y seguridad en la bodega", abre: "2026-12-16T00:00" },
-  { id: "m5", fase: "Año Nuevo", ico: "🦺", titulo: "Agüeros seguros", tema: "Chaleco, viaje seguro, orden y aseo", abre: "2026-12-26T00:00" },
-  { id: "m6", fase: "Año Nuevo", ico: "🛣️", titulo: "Ruta Segura 2027", tema: "Reportar lo que está mal y cuidar tu protección", abre: "2026-12-29T00:00" },
-  { id: "m7", fase: "Reyes", ico: "👑", titulo: "Regreso seguro", tema: "Volver de vacaciones con cuidado", abre: "2027-01-04T00:00" },
-  { id: "m8", fase: "Reyes", ico: "⭐", titulo: "Gran final: Siga la estrella", tema: "Repaso de todo · vale doble", abre: "2027-01-06T00:00", doble: true }
+  { id: "m1", fase: "Velitas", ico: "🕯️", titulo: "Enciende la prevención", tema: "Pólvora, velas y quemaduras", abre: "2026-12-01T00:00", cierra: "2026-12-09T23:59" },
+  { id: "m2", fase: "Velitas", ico: "⚡", titulo: "Ronda de chispas", tema: "Luces navideñas, enchufes y extintores", abre: "2026-12-03T00:00", cierra: "2026-12-09T23:59" },
+  { id: "m3", fase: "Navidad", ico: "⏱️", titulo: "Pausa de 10 segundos", tema: "Las 3 preguntas antes de empezar y el cansancio", abre: "2026-12-10T00:00", cierra: "2026-12-25T23:59" },
+  { id: "m4", fase: "Navidad", ico: "🎁", titulo: "Cuidarnos es el regalo", tema: "Montacargas, cargas, trago y seguridad en la bodega", abre: "2026-12-16T00:00", cierra: "2026-12-25T23:59" },
+  { id: "m5", fase: "Año Nuevo", ico: "🦺", titulo: "Agüeros seguros", tema: "Chaleco, viaje seguro, orden y aseo", abre: "2026-12-26T00:00", cierra: "2027-01-01T23:59" },
+  { id: "m6", fase: "Año Nuevo", ico: "🛣️", titulo: "Ruta Segura 2027", tema: "Reportar lo que está mal y cuidar tu protección", abre: "2026-12-29T00:00", cierra: "2027-01-01T23:59" },
+  { id: "m7", fase: "Reyes", ico: "👑", titulo: "Regreso seguro", tema: "Volver de vacaciones con cuidado", abre: "2027-01-04T00:00", cierra: "2027-01-08T23:59" },
+  { id: "m8", fase: "Reyes", ico: "⭐", titulo: "Gran final: Siga la estrella", tema: "Repaso de todo · vale doble", abre: "2027-01-06T00:00", cierra: "2027-01-08T23:59", doble: true }
 ];
 /* Actividades revisadas por HSEQ (foto o texto): el HSEQ del centro aprueba y se otorgan las estrellas. */
 const FOTOS = [
@@ -215,6 +215,7 @@ async function cargarBase() {
 }
 const ahora = () => Date.now();
 const enCampana = () => CFG && (CFG.pruebas || (ahora() >= Date.parse(CFG.inicio) && ahora() <= Date.parse(CFG.fin)));
+const porAbrir = (a) => CFG && !CFG.pruebas && ahora() < Date.parse(a.abre);
 const terminada = () => CFG && !CFG.pruebas && ahora() > Date.parse(CFG.fin);
 const abierta = (m) => CFG && !terminada() && (CFG.pruebas || ahora() >= Date.parse(m.abre)) && (CFG.pruebas || ahora() <= Date.parse(m.cierra || CFG.fin));
 const maxMision = (m) => (PREG + 1) * (m.doble ? 2 : 1);
@@ -302,15 +303,17 @@ async function panel(p) {
     let est, cls = "", btn = "";
     if (tipo === "m") {
       if (it?.estado === "terminado") { est = `<span class="tag val">${it.estrellas} de ${maxMision(a)} ⭐</span>`; cls = "hecha"; }
-      else if (it) { est = `<span class="tag pend">En curso</span>`; btn = `<button class="btn pri sm" data-m="${a.id}">Continuar</button>`; cls = "abierta"; }
-      else if (ab) { est = `<span class="tag pend">Hasta ${maxMision(a)} ⭐</span>`; btn = `<button class="btn pri sm" data-m="${a.id}">Jugar</button>`; cls = "abierta"; }
-      else est = terminada() ? `<span class="tag lock">Cerrada</span>` : `<span class="tag lock">Abre ${fmtF(a.abre)}</span>`;
+      else if (it && ab) { est = `<span class="tag pend">En curso · hasta ${fmtF(a.cierra)}</span>`; btn = `<button class="btn pri sm" data-m="${a.id}">Continuar</button>`; cls = "abierta"; }
+      else if (ab) { est = `<span class="tag pend">Hasta ${maxMision(a)} ⭐ · cierra ${fmtF(a.cierra)}</span>`; btn = `<button class="btn pri sm" data-m="${a.id}">Jugar</button>`; cls = "abierta"; }
+      else if (porAbrir(a)) est = `<span class="tag lock">🔒 Abre ${fmtF(a.abre)}</span>`;
+      else est = `<span class="tag lock">Cerrada${it ? ` · ${it.estrellas || 0} ⭐` : " · no la hiciste a tiempo"}</span>`;
     } else {
       if (it?.estado === "aprobada") { est = `<span class="tag val">Aprobada · ${it.estrellas || a.estrellas} ⭐</span>`; cls = "hecha"; }
       else if (it?.estado === "pendiente") est = `<span class="tag pend">En revisión del HSEQ</span>`;
+      else if (it?.estado === "rechazada" && !ab && !porAbrir(a)) est = `<span class="tag lock">Cerrada · rechazada</span>`;
       else if (it?.estado === "rechazada" && ab) { est = `<span class="tag rec">Rechazada: ${esc(it.motivo || "")}</span>`; btn = `<button class="btn pri sm" data-f="${a.id}">${a.tipo === "texto" ? "Escribir otro" : "Subir otra"}</button>`; cls = "abierta"; }
-      else if (ab) { est = `<span class="tag pend">${a.tipo === "red" ? "hasta " + maxAct(a) : a.estrellas} ⭐ al aprobarse</span>`; btn = `<button class="btn pri sm" data-f="${a.id}">${a.tipo === "texto" ? "Escribir" : a.tipo === "red" ? "Subir captura" : "Subir foto"}</button>`; cls = "abierta"; }
-      else est = ahora() < Date.parse(a.abre) && !CFG.pruebas ? `<span class="tag lock">Abre ${fmtF(a.abre)}</span>` : `<span class="tag lock">Cerrada</span>`;
+      else if (ab) { est = `<span class="tag pend">${a.tipo === "red" ? "hasta " + maxAct(a) : a.estrellas} ⭐ · cierra ${fmtF(a.cierra)}</span>`; btn = `<button class="btn pri sm" data-f="${a.id}">${a.tipo === "texto" ? "Escribir" : a.tipo === "red" ? "Subir captura" : "Subir foto"}</button>`; cls = "abierta"; }
+      else est = porAbrir(a) ? `<span class="tag lock">🔒 Abre ${fmtF(a.abre)}</span>` : `<span class="tag lock">Cerrada · no la hiciste a tiempo</span>`;
     }
     return `<div class="mision ${cls}"><div class="ico" aria-hidden="true">${a.ico}</div><div class="info"><b>${esc(a.titulo)}</b><small>${tipo === "m" ? esc(a.tema) : a.tipo === "texto" ? "Escríbelo en la app · lo revisa HSEQ" : a.tipo === "red" ? "Publica en redes y etiqueta a ANAVA" : "Actividad con foto"}</small><div>${est}</div></div>${btn}</div>`;
   };
