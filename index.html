@@ -95,7 +95,7 @@ footer{text-align:center;color:var(--gris2);font-size:12px;padding:18px}
 <script src="preguntas.js?v=20261120-3"></script>
 <script type="module">
 /* Versión publicada: si el celular tiene guardada una versión vieja, se recarga sola. */
-const APP_V = "2026-12-02a";
+const APP_V = "2026-12-02b";
 (async () => {
   try {
     if (sessionStorage.getItem("sle-v") === APP_V) return;
@@ -172,8 +172,10 @@ const corto = (n) => { const p = String(n || "").trim().split(/\s+/); return p[0
 const LS = { get(k) { try { return localStorage.getItem(k); } catch { return null; } }, set(k, v) { try { localStorage.setItem(k, v); } catch {} }, del(k) { try { localStorage.removeItem(k); } catch {} } };
 
 /* ---------- Datos: demo (localStorage) o Firestore ---------- */
-let DB;
+let DB, AUTH;
+const ADMIN_EMAIL = "nricardo@anava.com";
 if (DEMO) {
+  AUTH = { usuario: () => null, async entrar() { throw new Error("demo"); }, async salir() {} };
   const K = "siga-estrella-v2-demo";
   const load = () => { try { return JSON.parse(localStorage.getItem(K)) || {}; } catch { return {}; } };
   const save = (d) => { try { localStorage.setItem(K, JSON.stringify(d)); } catch { alert("El navegador no deja guardar más datos de prueba."); } };
@@ -190,7 +192,16 @@ if (DEMO) {
 } else {
   const { initializeApp } = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js");
   const fs = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js");
-  const db = fs.getFirestore(initializeApp(firebaseConfig));
+  const au = await import("https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js");
+  const fbApp = initializeApp(firebaseConfig);
+  const db = fs.getFirestore(fbApp);
+  const auth = au.getAuth(fbApp);
+  try { await auth.authStateReady(); } catch {}
+  AUTH = {
+    usuario: () => auth.currentUser,
+    async entrar(correo, clave) { await au.signInWithEmailAndPassword(auth, correo, clave); },
+    async salir() { try { await au.signOut(auth); } catch {} }
+  };
   const snap = (s) => s.docs.map(d => ({ ...d.data(), id: d.id }));
   DB = {
     async get(c, id) { const s = await fs.getDoc(fs.doc(db, c, id)); return s.exists() ? { ...s.data(), id: s.id } : null; },
@@ -290,7 +301,7 @@ function activarChk(tab) { const c = $("#vp"); if (c) c.onchange = () => { VER_P
 
 /* ================== PARTICIPANTE ================== */
 async function inicio() {
-  if (!CFG) { await new Promise(r => setTimeout(r, 1500)); try { CFG = await DB.get("config", "app"); } catch {} if (!CFG) return primerUso(); }
+  if (!CFG) { await new Promise(r => setTimeout(r, 1500)); try { CFG = await DB.get("config", "app"); } catch {} if (!CFG) { if (DEMO) return primerUso(); return view(`<section class="card">${tito("inicio", "Tito", "sm")}<h1>No pudimos conectarnos</h1><p>Revisa tu conexión a internet y vuelve a cargar la página.</p><div class="row"><button class="btn pri" onclick="location.reload()">Volver a cargar</button></div></section>`); } }
   if (S.pid) { const p = await DB.get("participantes", S.pid); if (p && !EXCL.has(S.pid)) return panel(p); S.pid = null; LS.del("sle-pid"); }
   view(`
   <section class="card hero">${tito("inicio", "Tito señala hacia la estrella")}
@@ -645,7 +656,9 @@ function primerUso() {
   };
 }
 
+const esAdmin = () => !DEMO && (AUTH.usuario()?.email || "").toLowerCase() === ADMIN_EMAIL;
 async function login(rol) {
+  if (rol === "admin" && !DEMO) return loginAdmin();
   const cs = Object.values(CENTROS).sort((a, b) => a.nombre.localeCompare(b.nombre));
   view(`<section class="card">${tito("hseq", "Tito con una lupa", "sm")}<h1>${rol === "admin" ? "Administración nacional" : "Ingreso HSEQ de centro"}</h1>
   ${rol === "hseq" ? `<label for="c">Centro de trabajo</label><select id="c"><option value="">Selecciona…</option>${cs.map(c => `<option value="${esc(c.id)}">${esc(c.nombre)}</option>`).join("")}</select>` : ""}
@@ -715,9 +728,26 @@ async function hseq(tab = "fotos") {
   });
 }
 
+function loginAdmin() {
+  if (esAdmin()) { S.rol = "admin"; return admin(); }
+  view(`<section class="card">${tito("hseq", "Tito con una lupa", "sm")}<h1>Administración nacional</h1>
+  <label for="ce">Correo</label><input id="ce" type="email" autocomplete="username" value="${esc(ADMIN_EMAIL)}">
+  <label for="cl">Contraseña</label><input id="cl" type="password" autocomplete="current-password">
+  <div id="m"></div><div class="row" style="margin-top:12px"><button class="btn pri" id="ok">Entrar</button><button class="btn sec" id="vol">Volver</button></div></section>`);
+  $("#vol").onclick = inicio;
+  $("#cl").onkeydown = (e) => { if (e.key === "Enter") $("#ok").click(); };
+  $("#ok").onclick = async () => {
+    $("#ok").disabled = true;
+    try { await AUTH.entrar($("#ce").value.trim(), $("#cl").value); }
+    catch (e) { $("#ok").disabled = false; return msg($("#m"), /network/i.test(e.code || "") ? "Sin conexión. Intenta de nuevo." : /too-many/i.test(e.code || "") ? "Demasiados intentos. Espera unos minutos." : "Correo o contraseña incorrectos."); }
+    if (!esAdmin()) { await AUTH.salir(); $("#ok").disabled = false; return msg($("#m"), "Este usuario no tiene acceso de administración."); }
+    S.rol = "admin"; admin();
+  };
+}
 async function admin(tab = "resumen") {
+  if (!DEMO && !esAdmin()) return loginAdmin();
   view(encabezado("Administración nacional", "¡Siga la estrella! · todos los centros", [["resumen", "Resumen"], ["ranking", "Ranking"], ["auditoria", "Auditoría"], ["ganadores", "Ganadores"], ["estrellahseq", "Centro Estrella HSEQ"], ["centros", "Centros"], ["envios", "Fotos y compromisos"], ["personal", "Personal directo"], ["opiniones", "Opiniones"], ["config", "Fechas y pruebas"]], tab));
-  $("#salir").onclick = () => { S.rol = null; inicio(); };
+  $("#salir").onclick = async () => { S.rol = null; await AUTH.salir(); inicio(); };
   app.querySelectorAll(".tabs button").forEach(b => b.onclick = () => admin(b.dataset.t));
   const pane = $("#pane");
   if (tab === "centros") return admCentros(pane);
