@@ -95,7 +95,7 @@ footer{text-align:center;color:var(--gris2);font-size:12px;padding:18px}
 <script src="preguntas.js?v=20261120-3"></script>
 <script type="module">
 /* Versión publicada: si el celular tiene guardada una versión vieja, se recarga sola. */
-const APP_V = "2026-12-02b";
+const APP_V = "2026-12-02c";
 (async () => {
   try {
     if (sessionStorage.getItem("sle-v") === APP_V) return;
@@ -699,18 +699,25 @@ async function hseq(tab = "fotos") {
     <p class="muted" style="margin:4px 0">${esc(f.nombre)} · ${new Date(f.ts).toLocaleString("es-CO", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}</p>
     <p style="font-size:13px" class="muted">Criterio: ${esc(a.instr)}</p>
     ${verCapturas(f, "Foto enviada por " + f.nombre)}${f.texto ? `<blockquote style="margin:8px 0;padding:10px 12px;background:#fff;border-left:4px solid var(--rojo);border-radius:6px">«${esc(f.texto)}»</blockquote>` : ""}
-    ${a.tipo === "red" ? `<p style="font-size:13px;margin:4px 0"><b>Revisa en cada captura:</b> etiqueta a ANAVA (${esc(RED.cuentas)}) y los dos hashtags ${esc(RED.hashtags)}. Declaró <b>${(f.redes || ["instagram"]).length}</b> red(es) y <b>${f.etiquetas || 0}</b> personas etiquetadas.</p>
+    ${controlesRevision(f, a)}
+  </div>`; }).join("") : `${tito("hseq", "Tito", "sm")}<p class="muted" style="text-align:center">${tab === "fotos" ? "No hay nada pendiente por revisar." : "Aún no has revisado nada."}</p>`}</section>`;
+  activarRevision(pane, lista, () => hseq(tab));
+}
+
+function controlesRevision(f, a) {
+  return `${a.tipo === "red" ? `<p style="font-size:13px;margin:4px 0"><b>Revisa en cada captura:</b> etiqueta a ANAVA (${esc(RED.cuentas)}) y los dos hashtags ${esc(RED.hashtags)}. Declaró <b>${(f.redes || ["instagram"]).length}</b> red(es) y <b>${f.etiquetas || 0}</b> personas etiquetadas.</p>
       ${f.estado === "pendiente" ? `<label>Redes válidas (la captura muestra etiqueta y los dos hashtags)</label><div class="row" style="flex-wrap:wrap">${(f.redes || []).map(k => `<label class="check" style="margin:0 12px 0 0"><input type="checkbox" checked data-vr="${esc(f.id)}" value="${esc(k)}"> ${esc(nomRed(k))}</label>`).join("")}</div>
         <label for="ce-${esc(f.id)}">Personas etiquetadas que ves</label><select id="ce-${esc(f.id)}" data-ce="${esc(f.id)}">${[0, 1, 2, 3, 4, 5].map(n => `<option value="${n}" ${n === Math.min(5, f.etiquetas || 0) ? "selected" : ""}>${n}${n === 5 ? " o más" : ""}</option>`).join("")}</select>` : `<p style="font-size:13px">Validado: ${(f.redes || []).map(nomRed).join(", ")} · ${f.etiquetas ?? 0} etiquetas · ${f.estrellas ?? ""} ⭐</p>`}` : ""}
-    ${f.estado === "pendiente" ? `<div class="row"><button class="btn ok sm" data-ok="${esc(f.id)}">Aprobar (+<span id="se-${esc(f.id)}">${a.tipo === "red" ? estrellasRed(f.etiquetas, (f.redes || [1]).length) : a.estrellas}</span> ⭐)</button><button class="btn no sm" data-no="${esc(f.id)}">Rechazar</button></div><div id="r-${esc(f.id)}"></div>` : f.motivo ? `<p>Motivo: ${esc(f.motivo)}</p>` : ""}
-  </div>`; }).join("") : `${tito("hseq", "Tito", "sm")}<p class="muted" style="text-align:center">${tab === "fotos" ? "No hay nada pendiente por revisar." : "Aún no has revisado nada."}</p>`}</section>`;
+    ${f.estado === "pendiente" ? `<div class="row"><button class="btn ok sm" data-ok="${esc(f.id)}">Aprobar (+<span id="se-${esc(f.id)}">${a.tipo === "red" ? estrellasRed(f.etiquetas, (f.redes || [1]).length) : a.estrellas}</span> ⭐)</button><button class="btn no sm" data-no="${esc(f.id)}">Rechazar</button></div><div id="r-${esc(f.id)}"></div>` : f.motivo ? `<p>Motivo: ${esc(f.motivo)}</p>` : ""}`;
+}
+function activarRevision(pane, lista, rehacer) {
   const redesOk = (id) => [...pane.querySelectorAll(`[data-vr="${CSS.escape(id)}"]`)].filter(c => c.checked).map(c => c.value);
   const recalcH = (id) => { const rs = redesOk(id); const el = $("#se-" + CSS.escape(id)); el.textContent = rs.length ? estrellasRed($("#ce-" + CSS.escape(id)).value, rs.length) : 0; };
   pane.querySelectorAll("[data-ce]").forEach(sel => sel.onchange = () => recalcH(sel.dataset.ce));
   pane.querySelectorAll("[data-vr]").forEach(c => c.onchange = () => recalcH(c.dataset.vr));
   pane.querySelectorAll("[data-ok]").forEach(b => b.onclick = async () => {
     b.disabled = true; const f = lista.find(x => x.id === b.dataset.ok); const a = FOTOS.find(x => x.id === f.actividad);
-    const actual = await DB.get("fotos", f.id); if (actual.estado !== "pendiente") return hseq(tab);
+    const actual = await DB.get("fotos", f.id); if (actual.estado !== "pendiente") return rehacer();
     const n = a.tipo === "red" ? +($("#ce-" + CSS.escape(f.id))?.value || 0) : null;
     const rs = a.tipo === "red" ? (f.redes ? redesOk(f.id) : ["instagram"]) : null;
     if (a.tipo === "red" && !rs.length) { b.disabled = false; return alertaBox(f.id, "Si ninguna red es válida, rechaza el envío y explica el motivo."); }
@@ -718,16 +725,15 @@ async function hseq(tab = "fotos") {
     await DB.update("fotos", f.id, a.tipo === "red" ? { estado: "aprobada", revisado: ahora(), etiquetas: n, redes: rs, estrellas: gana } : { estado: "aprobada", revisado: ahora() });
     await DB.inc("participantes", f.pid, { estrellas: gana });
     await DB.update("participantes", f.pid, { ultimo: ahora() });
-    hseq(tab);
+    rehacer();
   });
   function alertaBox(id, t) { const box = $("#r-" + CSS.escape(id)); if (box) msg(box, t); }
   pane.querySelectorAll("[data-no]").forEach(b => b.onclick = () => {
     const box = $("#r-" + CSS.escape(b.dataset.no));
     box.innerHTML = `<label for="mo">Motivo del rechazo (lo verá el trabajador)</label><input id="mo" maxlength="120" placeholder="Ej.: no se ve el mensaje / el compromiso no es concreto"><div class="row" style="margin-top:8px"><button class="btn no sm" id="cr">Confirmar rechazo</button></div>`;
-    $("#cr").onclick = async () => { const mo = $("#mo").value.trim(); if (!mo) return; await DB.update("fotos", b.dataset.no, { estado: "rechazada", motivo: mo, revisado: ahora() }); hseq(tab); };
+    $("#cr").onclick = async () => { const mo = $("#mo").value.trim(); if (!mo) return; await DB.update("fotos", b.dataset.no, { estado: "rechazada", motivo: mo, revisado: ahora() }); rehacer(); };
   });
 }
-
 function loginAdmin() {
   if (esAdmin()) { S.rol = "admin"; return admin(); }
   view(`<section class="card">${tito("hseq", "Tito con una lupa", "sm")}<h1>Administración nacional</h1>
@@ -1037,7 +1043,7 @@ async function admEnvios(pane, f = { estado: "pendiente", act: "", centro: "", n
     <div class="card"><div class="estrellas" style="color:var(--ok)">${cuenta("aprobada")}</div>aprobados</div>
     <div class="card"><div class="estrellas" style="color:var(--rojo)">${cuenta("rechazada")}</div>rechazados</div></div>
   <section class="card"><h2>Fotos y compromisos (${lista.length})</h2>
-  <p class="muted" style="font-size:13px;margin-top:0">Solo consulta: la aprobación la hace el HSEQ de cada centro. El mensaje de la familia es privado: no lo descargues ni lo compartas.</p>
+  <p class="muted" style="font-size:13px;margin-top:0">El HSEQ de cada centro revisa sus envíos; tú también puedes aprobar o rechazar los que estén sin validar. El mensaje de la familia es privado: no lo descargues ni lo compartas.</p>
   <div class="grid2"><div><label for="fe">Estado</label><select id="fe"><option value="">Todos</option>${Object.entries(EST).map(([k, v]) => `<option value="${k}" ${f.estado === k ? "selected" : ""}>${v[0]}</option>`).join("")}</select></div>
   <div><label for="fa">Actividad</label><select id="fa"><option value="">Todas</option>${FOTOS.map(a => `<option value="${a.id}" ${f.act === a.id ? "selected" : ""}>${esc(a.titulo)}</option>`).join("")}</select></div>
   <div><label for="fc">Centro</label><select id="fc"><option value="">Todos</option>${Object.values(CENTROS).sort((a, b) => a.nombre.localeCompare(b.nombre)).map(c => `<option value="${esc(c.id)}" ${f.centro === c.id ? "selected" : ""}>${esc(c.nombre)}</option>`).join("")}</select></div></div>
@@ -1045,10 +1051,11 @@ async function admEnvios(pane, f = { estado: "pendiente", act: "", centro: "", n
     <div class="row" style="justify-content:space-between"><b>${esc(a?.titulo || x.actividad)}</b><span class="tag ${e[1]}">${e[0]}</span></div>
     <small class="muted">${esc(x.nombre)} · ${esc(CENTROS[x.centroId]?.nombre || "Sin centro")} · enviado ${fecha(x.ts)}${x.revisado ? ` · revisado ${fecha(x.revisado)}` : ""}</small>
     ${verCapturas(x, "Foto enviada por " + x.nombre)}${x.texto ? `<blockquote style="margin:8px 0;padding:10px 12px;background:#fff;border-left:4px solid var(--rojo);border-radius:6px">«${esc(x.texto)}»</blockquote>` : ""}
-    ${x.etiquetas != null ? `<small>Redes: ${(x.redes || []).map(nomRed).join(", ") || "—"} · personas etiquetadas: ${x.etiquetas}${x.estrellas ? ` · ${x.estrellas} ⭐ aprobadas` : ""}</small><br>` : ""}${x.estado === "rechazada" && x.motivo ? `<small><b>Motivo del rechazo:</b> ${esc(x.motivo)}</small>` : ""}</div>`; }).join("") || `<p class="muted">No hay envíos con estos filtros.</p>`}
+    ${x.etiquetas != null ? `<small>Redes: ${(x.redes || []).map(nomRed).join(", ") || "—"} · personas etiquetadas: ${x.etiquetas}${x.estrellas ? ` · ${x.estrellas} ⭐ aprobadas` : ""}</small><br>` : ""}${x.estado === "rechazada" && x.motivo ? `<small><b>Motivo del rechazo:</b> ${esc(x.motivo)}</small>` : ""}${x.estado === "pendiente" && a ? `<p style="font-size:13px;margin:6px 0" class="muted">Criterio: ${esc(a.instr)}</p>${controlesRevision(x, a)}` : ""}</div>`; }).join("") || `<p class="muted">No hay envíos con estos filtros.</p>`}
   ${lista.length > f.n ? `<div class="row" style="margin-top:12px"><button class="btn sec" id="mas">Ver más (${lista.length - f.n} restantes)</button></div>` : ""}
   <div class="row" style="margin-top:12px"><button class="btn oro" id="dle">Descargar listado (CSV, sin fotos)</button></div></section>`;
   activarChk("envios");
+  activarRevision(pane, lista.slice(0, f.n), () => admEnvios(pane, f));
   const re = (cambio) => admEnvios(pane, { ...f, n: 30, ...cambio }, todos);
   $("#fe").onchange = () => re({ estado: $("#fe").value });
   $("#fa").onchange = () => re({ act: $("#fa").value });
