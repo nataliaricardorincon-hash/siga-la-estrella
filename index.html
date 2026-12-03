@@ -95,7 +95,7 @@ footer{text-align:center;color:var(--gris2);font-size:12px;padding:18px}
 <script src="preguntas.js?v=20261120-3"></script>
 <script type="module">
 /* Versión publicada: si el celular tiene guardada una versión vieja, se recarga sola. */
-const APP_V = "2026-12-02c";
+const APP_V = "2026-12-03a";
 (async () => {
   try {
     if (sessionStorage.getItem("sle-v") === APP_V) return;
@@ -1043,7 +1043,7 @@ async function admEnvios(pane, f = { estado: "pendiente", act: "", centro: "", n
     <div class="card"><div class="estrellas" style="color:var(--ok)">${cuenta("aprobada")}</div>aprobados</div>
     <div class="card"><div class="estrellas" style="color:var(--rojo)">${cuenta("rechazada")}</div>rechazados</div></div>
   <section class="card"><h2>Fotos y compromisos (${lista.length})</h2>
-  <p class="muted" style="font-size:13px;margin-top:0">El HSEQ de cada centro revisa sus envíos; tú también puedes aprobar o rechazar los que estén sin validar. El mensaje de la familia es privado: no lo descargues ni lo compartas.</p>
+  <p class="muted" style="font-size:13px;margin-top:0">El HSEQ de cada centro revisa sus envíos; tú también puedes aprobar o rechazar los que estén sin validar, y deshacer una aprobación o un rechazo equivocado. El mensaje de la familia es privado: no lo descargues ni lo compartas.</p>
   <div class="grid2"><div><label for="fe">Estado</label><select id="fe"><option value="">Todos</option>${Object.entries(EST).map(([k, v]) => `<option value="${k}" ${f.estado === k ? "selected" : ""}>${v[0]}</option>`).join("")}</select></div>
   <div><label for="fa">Actividad</label><select id="fa"><option value="">Todas</option>${FOTOS.map(a => `<option value="${a.id}" ${f.act === a.id ? "selected" : ""}>${esc(a.titulo)}</option>`).join("")}</select></div>
   <div><label for="fc">Centro</label><select id="fc"><option value="">Todos</option>${Object.values(CENTROS).sort((a, b) => a.nombre.localeCompare(b.nombre)).map(c => `<option value="${esc(c.id)}" ${f.centro === c.id ? "selected" : ""}>${esc(c.nombre)}</option>`).join("")}</select></div></div>
@@ -1051,11 +1051,33 @@ async function admEnvios(pane, f = { estado: "pendiente", act: "", centro: "", n
     <div class="row" style="justify-content:space-between"><b>${esc(a?.titulo || x.actividad)}</b><span class="tag ${e[1]}">${e[0]}</span></div>
     <small class="muted">${esc(x.nombre)} · ${esc(CENTROS[x.centroId]?.nombre || "Sin centro")} · enviado ${fecha(x.ts)}${x.revisado ? ` · revisado ${fecha(x.revisado)}` : ""}</small>
     ${verCapturas(x, "Foto enviada por " + x.nombre)}${x.texto ? `<blockquote style="margin:8px 0;padding:10px 12px;background:#fff;border-left:4px solid var(--rojo);border-radius:6px">«${esc(x.texto)}»</blockquote>` : ""}
-    ${x.etiquetas != null ? `<small>Redes: ${(x.redes || []).map(nomRed).join(", ") || "—"} · personas etiquetadas: ${x.etiquetas}${x.estrellas ? ` · ${x.estrellas} ⭐ aprobadas` : ""}</small><br>` : ""}${x.estado === "rechazada" && x.motivo ? `<small><b>Motivo del rechazo:</b> ${esc(x.motivo)}</small>` : ""}${x.estado === "pendiente" && a ? `<p style="font-size:13px;margin:6px 0" class="muted">Criterio: ${esc(a.instr)}</p>${controlesRevision(x, a)}` : ""}</div>`; }).join("") || `<p class="muted">No hay envíos con estos filtros.</p>`}
+    ${x.etiquetas != null ? `<small>Redes: ${(x.redes || []).map(nomRed).join(", ") || "—"} · personas etiquetadas: ${x.etiquetas}${x.estrellas ? ` · ${x.estrellas} ⭐ aprobadas` : ""}</small><br>` : ""}${x.estado === "rechazada" && x.motivo ? `<small><b>Motivo del rechazo:</b> ${esc(x.motivo)}</small>` : ""}${x.estado === "pendiente" && a ? `<p style="font-size:13px;margin:6px 0" class="muted">Criterio: ${esc(a.instr)}</p>${controlesRevision(x, a)}` : ""}${x.estado === "aprobada" ? `<div class="row" style="margin-top:8px"><button class="btn no sm" data-rev="${esc(x.id)}">Deshacer aprobación</button></div><div id="rv-${esc(x.id)}"></div>` : x.estado === "rechazada" ? `<div class="row" style="margin-top:8px"><button class="btn sec sm" data-rpe="${esc(x.id)}">Deshacer rechazo</button></div><div id="rv-${esc(x.id)}"></div>` : ""}</div>`; }).join("") || `<p class="muted">No hay envíos con estos filtros.</p>`}
   ${lista.length > f.n ? `<div class="row" style="margin-top:12px"><button class="btn sec" id="mas">Ver más (${lista.length - f.n} restantes)</button></div>` : ""}
   <div class="row" style="margin-top:12px"><button class="btn oro" id="dle">Descargar listado (CSV, sin fotos)</button></div></section>`;
   activarChk("envios");
   activarRevision(pane, lista.slice(0, f.n), () => admEnvios(pane, f));
+  const ganadas = (x) => { const a = FOTOS.find(y => y.id === x.actividad); return a?.tipo === "red" ? (x.estrellas || 0) : (a?.estrellas || 0); };
+  pane.querySelectorAll("[data-rev]").forEach(b => b.onclick = () => {
+    const x = lista.find(y => y.id === b.dataset.rev), box = $("#rv-" + CSS.escape(x.id)), g = ganadas(x);
+    box.innerHTML = `<p style="font-size:13px;margin:8px 0">Se le restarán <b>${g} ⭐</b> a ${esc(x.nombre)} y el envío queda <b>rechazado</b>. Si la actividad sigue abierta, podrá volver a enviarlo.</p>
+      <label for="mrv">Motivo (lo verá el trabajador)</label><input id="mrv" maxlength="120" placeholder="Ej.: la foto no muestra a Tito">
+      <div class="row" style="margin-top:8px"><button class="btn no sm" id="crv">Confirmar: deshacer y restar ${g} ⭐</button></div>`;
+    $("#crv").onclick = async () => {
+      const mo = $("#mrv").value.trim(); if (!mo) return msg(box.querySelector("#crv").parentElement, "Escribe el motivo.");
+      $("#crv").disabled = true;
+      const actual = await DB.get("fotos", x.id); if (!actual || actual.estado !== "aprobada") return admEnvios(pane, f);
+      const p = await DB.get("participantes", x.pid);
+      await DB.update("fotos", x.id, { estado: "rechazada", motivo: mo, revisado: ahora(), revertida: ahora() });
+      if (p) await DB.update("participantes", x.pid, { estrellas: Math.max(0, (p.estrellas || 0) - g) });
+      admEnvios(pane, f);
+    };
+  });
+  pane.querySelectorAll("[data-rpe]").forEach(b => b.onclick = async () => {
+    b.disabled = true; const x = lista.find(y => y.id === b.dataset.rpe);
+    const actual = await DB.get("fotos", x.id); if (!actual || actual.estado !== "rechazada") return admEnvios(pane, f);
+    await DB.update("fotos", x.id, { estado: "pendiente", motivo: "" });
+    admEnvios(pane, f);
+  });
   const re = (cambio) => admEnvios(pane, { ...f, n: 30, ...cambio }, todos);
   $("#fe").onchange = () => re({ estado: $("#fe").value });
   $("#fa").onchange = () => re({ act: $("#fa").value });
