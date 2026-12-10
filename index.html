@@ -95,7 +95,7 @@ footer{text-align:center;color:var(--gris2);font-size:12px;padding:18px}
 <script src="preguntas.js?v=20261120-3"></script>
 <script type="module">
 /* Versión publicada: si el celular tiene guardada una versión vieja, se recarga sola. */
-const APP_V = "2026-12-03b";
+const APP_V = "2026-12-10a";
 (async () => {
   try {
     if (sessionStorage.getItem("sle-v") === APP_V) return;
@@ -229,6 +229,8 @@ const enCampana = () => CFG && (CFG.pruebas || (ahora() >= Date.parse(CFG.inicio
 const porAbrir = (a) => CFG && !CFG.pruebas && ahora() < Date.parse(a.abre);
 const terminada = () => CFG && !CFG.pruebas && ahora() > Date.parse(CFG.fin);
 const abierta = (m) => CFG && !terminada() && (CFG.pruebas || ahora() >= Date.parse(m.abre)) && (CFG.pruebas || ahora() <= Date.parse(m.cierra || CFG.fin));
+/* Prórroga por centro: centros/{id}.prorrogas = { idActividad: "AAAA-MM-DDTHH:MM" } (solo la administración) */
+const actDe = (a, cid) => { const pr = CENTROS[cid]?.prorrogas?.[a.id]; return pr && Date.parse(pr) > Date.parse(a.cierra || 0) ? { ...a, cierra: pr, prorroga: true } : a; };
 const maxMision = (m) => (PREG + 1) * (m.doble ? 2 : 1);
 function view(html) { app.innerHTML = (DEMO ? `<div class="banner demo">Modo demostración: los datos se guardan solo en este navegador.</div>` : "") + (CFG?.pruebas ? `<div class="banner demo">Modo pruebas activo: todas las misiones están abiertas.</div>` : "") + html; window.scrollTo(0, 0); }
 function msg(el, t, tipo = "err") { el.innerHTML = `<div class="banner ${tipo}" role="alert">${esc(t)}</div>`; }
@@ -356,7 +358,8 @@ async function panel(p) {
   const [ints, fotos] = await Promise.all([DB.where("intentos", "pid", p.id), DB.where("fotos", "pid", p.id)]);
   const I = Object.fromEntries(ints.map(x => [x.mision, x])), F = Object.fromEntries(fotos.map(x => [x.actividad, x]));
   const c = CENTROS[p.centroId];
-  const item = (a, tipo) => {
+  const item = (a0, tipo) => {
+    const a = actDe(a0, p.centroId);
     const ab = abierta(a), it = tipo === "m" ? I[a.id] : F[a.id];
     let est, cls = "", btn = "";
     if (tipo === "m") {
@@ -454,6 +457,7 @@ const pregDe = (k) => { const [id, i] = k.split(":"); return window.BANCO[id][+i
 function mezclar(a) { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; }
 
 async function trivia(p, m) {
+  m = actDe(m, p.centroId);
   if (!abierta(m)) return panel(p);
   const iid = p.id + "_" + m.id;
   let it = await DB.get("intentos", iid);
@@ -534,6 +538,7 @@ async function terminar(p, m, iid, it) {
 
 /* ---------- Foto ---------- */
 async function subirFoto(p, a) {
+  a = actDe(a, p.centroId);
   if (!abierta(a)) return panel(p);
   if (a.tipo === "texto") return escribir(p, a);
   if (a.tipo === "red") return subirRed(p, a);
@@ -912,6 +917,13 @@ async function admCentros(pane) {
   <p class="muted" style="font-size:13px">Una línea por centro: <b>Nombre del centro; Región</b>. Regiones: Caribe, Suroccidente, Centro o Antioquia. Puedes pegar dos columnas copiadas de Excel. La app crea un PIN de 6 dígitos para cada centro nuevo; los centros que ya existen se omiten.</p>
   <textarea id="lote" rows="6" style="width:100%;font:inherit;padding:10px;border-radius:10px;border:1px solid #ccc" placeholder="Parquiamérica; Caribe&#10;PMI Cali; Suroccidente"></textarea>
   <div id="ml"></div><div class="row" style="margin-top:10px"><button class="btn pri" id="crearLote">Crear centros y generar PIN</button></div><div id="pines"></div>
+  <h3>Ampliar el plazo de una actividad para un centro</h3>
+  <p class="muted" style="font-size:13px">Para casos puntuales (por ejemplo, un inconveniente en el centro). La actividad se reabre solo para el personal de ese centro hasta la fecha y hora que elijas.</p>
+  <div class="grid2"><div><label for="pzc">Centro</label><select id="pzc">${cs.filter(c => !c.prueba).map(c => `<option value="${esc(c.id)}">${esc(c.nombre)}</option>`).join("")}</select></div>
+  <div><label for="pza">Actividad</label><select id="pza">${[...FOTOS, ...MISIONES].map(a => `<option value="${esc(a.id)}">${esc(a.titulo)} (cierra ${fmtF(a.cierra)})</option>`).join("")}</select></div>
+  <div><label for="pzf">Nuevo cierre</label><input id="pzf" type="datetime-local" value="${new Date(Date.now() - 5 * 3600e3).toISOString().slice(0, 10)}T23:59"></div></div>
+  <div id="mpz"></div><div class="row" style="margin-top:10px"><button class="btn pri" id="pzok">Ampliar plazo</button></div>
+  ${cs.some(c => c.prorrogas && Object.keys(c.prorrogas).length) ? `<table style="margin-top:10px"><thead><tr><th>Centro</th><th>Actividad</th><th>Nuevo cierre</th><th></th></tr></thead><tbody>${cs.flatMap(c => Object.entries(c.prorrogas || {}).map(([aid, f]) => `<tr><td>${esc(c.nombre)}</td><td>${esc([...FOTOS, ...MISIONES].find(a => a.id === aid)?.titulo || aid)}</td><td>${fmtF(f)}</td><td><button class="btn sec sm" data-qpz="${esc(c.id)}|${esc(aid)}">Quitar</button></td></tr>`)).join("")}</tbody></table>` : ""}
   <h3>¿Perdiste los PIN?</h3>
   <p class="muted" style="font-size:13px">Genera un PIN nuevo para todos los centros reales (no cambia el centro de prueba). Los PIN anteriores dejan de funcionar.</p>
   <div class="row"><button class="btn sec" id="regen">Generar PIN nuevo para todos</button></div><div id="mr"></div>
@@ -945,6 +957,18 @@ async function admCentros(pane) {
     $("#cpp").onclick = async () => { try { await navigator.clipboard.writeText(["Centro\tRegión\tPIN", ...creados.map(r => r.join("\t"))].join("\n")); msg($("#mc"), "Tabla copiada: pégala en Excel o en tus notas.", "okb"); } catch { msg($("#mc"), "No se pudo copiar; usa Descargar."); } };
     $("#pines").scrollIntoView({ block: "start" });
   }
+  $("#pzok").onclick = async () => {
+    const cid = $("#pzc").value, aid = $("#pza").value, f = $("#pzf").value;
+    const a = [...FOTOS, ...MISIONES].find(x => x.id === aid);
+    if (!f || Date.parse(f) <= Date.parse(a.cierra)) return msg($("#mpz"), "La nueva fecha debe ser posterior al cierre original (" + fmtF(a.cierra) + ").");
+    $("#pzok").disabled = true;
+    await DB.update("centros", cid, { prorrogas: { ...(CENTROS[cid].prorrogas || {}), [aid]: f } });
+    await cargarBase(); admin("centros");
+  };
+  pane.querySelectorAll("[data-qpz]").forEach(b => b.onclick = async () => {
+    const [cid, aid] = b.dataset.qpz.split("|"); const pr = { ...(CENTROS[cid].prorrogas || {}) }; delete pr[aid];
+    b.disabled = true; await DB.update("centros", cid, { prorrogas: pr }); await cargarBase(); admin("centros");
+  });
   $("#crearLote").onclick = async () => {
     const REG = { caribe: "Caribe", suroccidente: "Suroccidente", centro: "Centro", antioquia: "Antioquia" };
     const filas = $("#lote").value.split(/\r?\n/).map(l => l.split(/[;\t]/).map(x => x.trim())).filter(x => x[0]);
